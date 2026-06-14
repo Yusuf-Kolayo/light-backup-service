@@ -1,28 +1,29 @@
 <?php
 
 
+
+
+
+
+
+
+
 set_time_limit(0);
 ini_set('memory_limit', '500M');
 date_default_timezone_set('Africa/Lagos');
 require 'vendor/autoload.php';
 
-use GuzzleHttp\Client;
-use GuzzleHttp\Pool;
-use GuzzleHttp\Psr7\Request;
 use Spatie\DbDumper\Databases\MySql;
 
-const GITHUB_TOKEN = 'your github token';
-const GITHUB_OWNER = 'your github username';
-const GITHUB_REPO = 'your github repo name';
-const SQL_DIR = 'your sql files directory';
-
-
-
+const RCLONE_REMOTE = 'mega';
+const RCLONE_BACKUP_DIR = 'backups';
+define('SQL_DIR', __DIR__ . '/sql_files');
 
 // Ensure the SQL_DIR exists
 if (!file_exists(SQL_DIR)) {
     mkdir(SQL_DIR, 0755, true);
 }
+
 
 $connections = [
     'database_1'          => ['db_1', 'localhost', 'user', 'password', 'db_1'],
@@ -31,14 +32,6 @@ $connections = [
     // add more here as needed
 ];
 
-$client = new Client([
-    'base_uri' => 'https://api.github.com/',
-    'headers' => [
-        'Authorization' => 'token ' . GITHUB_TOKEN,
-        'Accept' => 'application/vnd.github.v3+json',
-        'User-Agent' => 'PHP Script'
-    ]
-]);
 
 foreach ($connections as $name => $connection) {
     $sqlFilename = SQL_DIR . '/' . $name . '_backups_.sql';
@@ -62,53 +55,22 @@ foreach ($connections as $name => $connection) {
 
         echo "SQL file compressed for $name.\n";
 
-        // Upload to GitHub
-        // Get the SHA of the latest commit
-        $response = $client->get("repos/" . GITHUB_OWNER . "/" . GITHUB_REPO . "/git/refs/heads/main");
-        $sha = json_decode($response->getBody())->object->sha;
-
-        // Create a blob with the compressed file content
-        $content = base64_encode(file_get_contents($gzFilename));
-        $response = $client->post("repos/" . GITHUB_OWNER . "/" . GITHUB_REPO . "/git/blobs", [
-            'json' => [
-                'content' => $content,
-                'encoding' => 'base64'
-            ]
-        ]);
-        $blobSha = json_decode($response->getBody())->sha;
-
-        // Create a tree
-        $response = $client->post("repos/" . GITHUB_OWNER . "/" . GITHUB_REPO . "/git/trees", [
-            'json' => [
-                'base_tree' => $sha,
-                'tree' => [
-                    [
-                        'path' => basename($gzFilename),
-                        'mode' => '100644',
-                        'type' => 'blob',
-                        'sha' => $blobSha
-                    ]
-                ]
-            ]
-        ]);
-        $treeSha = json_decode($response->getBody())->sha;
-
-        // Create a commit
-        $response = $client->post("repos/" . GITHUB_OWNER . "/" . GITHUB_REPO . "/git/commits", [
-            'json' => [
-                'message' => "Backup $name " . date('Y-m-d H:i:s'),
-                'parents' => [$sha],
-                'tree' => $treeSha
-            ]
-        ]);
-        $commitSha = json_decode($response->getBody())->sha;
-
-        // Update the reference
-        $client->patch("repos/" . GITHUB_OWNER . "/" . GITHUB_REPO . "/git/refs/heads/main", [
-            'json' => ['sha' => $commitSha]
-        ]);
-
-        echo "Compressed backup for $name uploaded to GitHub successfully.\n";
+        // Upload to MEGA via rclone
+        $remotePath = RCLONE_REMOTE . ':' . RCLONE_BACKUP_DIR . '/' . basename($gzFilename);
+        
+        // Use full path to rclone and explicitly set the config file path
+        $rcloneConfig = __DIR__ . '/rclone.conf';
+        $command = "/usr/bin/rclone --config " . escapeshellarg($rcloneConfig) . " copy " . escapeshellarg($gzFilename) . " " . escapeshellarg($remotePath) . " 2>&1";
+        
+        exec($command, $outputArray, $exitCode);
+        $output = implode("\n", $outputArray);
+        
+        // Check if upload succeeded (exit code 0 means success)
+        if ($exitCode === 0) {
+            echo "Compressed backup for $name uploaded to MEGA successfully.\n";
+        } else {
+            echo "Error uploading $name to MEGA (Exit Code $exitCode): " . $output . "\n";
+        }
 
         // Clean up
         unlink($sqlFilename);
