@@ -66,23 +66,31 @@ foreach ($connections as $name => $connection) {
 
         echo "Database $name dumped successfully." . PHP_EOL;
 
-        #region debug-point read-dump
-        $sqlContents = file_get_contents($sqlFilename);
-        if ($sqlContents === false) {
-            throw new RuntimeException("Failed to read dump file for $name.");
-        }
-        echo "[debug] read-dump name=$name bytes=" . strlen($sqlContents) . " memory=" . memory_get_usage(true) . PHP_EOL;
-        #endregion
-
         #region debug-point gzip-start
-        $gzFile = gzopen($gzFilename, 'w9');
+        $srcFile = fopen($sqlFilename, 'rb');
+        if ($srcFile === false) {
+            throw new RuntimeException("Failed to open dump file for $name.");
+        }
+
+        $gzFile = gzopen($gzFilename, 'wb9');
         if ($gzFile === false) {
+            fclose($srcFile);
             throw new RuntimeException("Failed to create gzip file for $name.");
         }
 
-        gzwrite($gzFile, $sqlContents);
+        $chunkSize = 1024 * 1024; // 1 MB chunks
+        while (!feof($srcFile)) {
+            $chunk = fread($srcFile, $chunkSize);
+            if ($chunk === false) {
+                fclose($srcFile);
+                gzclose($gzFile);
+                throw new RuntimeException("Failed to read dump file for $name.");
+            }
+            gzwrite($gzFile, $chunk);
+        }
+
+        fclose($srcFile);
         gzclose($gzFile);
-        unset($sqlContents);
         echo "[debug] gzip-finished name=$name gz_bytes=" . (file_exists($gzFilename) ? filesize($gzFilename) : 0) . " memory=" . memory_get_usage(true) . PHP_EOL;
         #endregion
 
